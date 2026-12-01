@@ -13,7 +13,7 @@ const SocketContext = createContext(null);
  * - Admin-only low-stock & new-order alerts (`stock:alert`, `order:created`)
  */
 export function SocketProvider({ children }) {
-  const { user } = useAuth();
+  const { user, authToken } = useAuth();
   const { syncProductStockInCart } = useCart();
   const socketRef = useRef(null);
 
@@ -55,6 +55,7 @@ export function SocketProvider({ children }) {
   useEffect(() => {
     const socket = io('/', {
       withCredentials: true,
+      auth: { token: authToken || undefined },
       transports: ['websocket', 'polling'],
     });
     socketRef.current = socket;
@@ -100,7 +101,7 @@ export function SocketProvider({ children }) {
     return () => {
       socket.disconnect();
     };
-  }, [loadNotifications, pushToast, syncProductStockInCart]);
+  }, [authToken, loadNotifications, pushToast, syncProductStockInCart]);
 
   // Re-join authenticated private room whenever user logs in or out
   useEffect(() => {

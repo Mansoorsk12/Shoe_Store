@@ -2,6 +2,58 @@ import crypto from 'crypto';
 import { User } from '../models/User.js';
 import { AUTH_COOKIE_NAME, getAuthCookieOptions, signAuthToken } from '../utils/jwt.js';
 
+// Short-lived store mapping OAuth state -> { redirectUri, origin, createdAt }
+const pendingOAuthStates = new Map();
+
+function cleanupExpiredStates() {
+  const now = Date.now();
+  for (const [key, val] of pendingOAuthStates.entries()) {
+    if (now - val.createdAt > 10 * 60 * 1000) {
+      pendingOAuthStates.delete(key);
+    }
+  }
+}
+
+function getGoogleCredentials() {
+  const clientId = (process.env.GOOGLE_CLIENT_ID || process.env.CLIENT_ID || '').trim();
+  const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || process.env.CLIENT_SECRET || '').trim();
+  return { clientId, clientSecret };
+}
+
+function isAllowedOrigin(origin) {
+  if (!origin || typeof origin !== 'string') return false;
+  try {
+    const url = new URL(origin);
+    if (!['http:', 'https:'].includes(url.protocol)) return false;
+    const configuredAppUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+    if (configuredAppUrl && configuredAppUrl !== 'MY_APP_URL' && url.origin === configuredAppUrl) {
+      return true;
+    }
+    if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') {
+      return true;
+    }
+    if (url.hostname.endsWith('.run.app')) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function getAppBaseUrl(req, requestedOrigin = '') {
+  if (requestedOrigin && isAllowedOrigin(requestedOrigin)) {
+    return requestedOrigin.replace(/\/+$/, '');
+  }
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured && configured !== 'MY_APP_URL') {
+    return configured;
+  }
+  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  return `${proto}://${host}`;
+}
+
 /**
  * Hashes a password with a per-user random salt using Node's native scrypt.
  */
@@ -18,16 +70,6 @@ function verifyPassword(password, storedHash) {
   const storedBuf = Buffer.from(keyHex, 'hex');
   if (derived.length !== storedBuf.length) return false;
   return crypto.timingSafeEqual(derived, storedBuf);
-}
-
-function getAppBaseUrl(req) {
-  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
-  if (configured && configured !== 'MY_APP_URL') {
-    return configured;
-  }
-  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
-  const host = req.headers['x-forwarded-host'] || req.headers.host;
-  return `${proto}://${host}`;
 }
 
 function isAdminEmail(email) {
@@ -57,9 +99,11 @@ function sanitizeUser(user) {
  * Supports ?format=json (for popup-direct OAuth in iframe environments) or HTTP redirect.
  */
 export function startGoogleAuth(req, res) {
-  const clientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
-  const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || '').trim();
-  const redirectUri = `${getAppBaseUrl(req)}/api/auth/google/callback`;
+  cleanupExpiredStates();
+  const { clientId, clientSecret } = getGoogleCredentials();
+  const requestedOrigin = typeof req.query.origin === 'string' ? req.query.origin : '';
+  const baseOrigin = getAppBaseUrl(req, requestedOrigin);
+  const redirectUri = `${baseOrigin}/api/auth/google/callback`;
 
   if (!clientId || !clientSecret) {
     if (req.query.format === 'json') {
@@ -74,7 +118,13 @@ export function startGoogleAuth(req, res) {
     );
   }
 
-  const state = crypto.randomBytes(16).toString('hex');
+  const state = crypto.randomBytes(20).toString('hex');
+  pendingOAuthStates.set(state, {
+    redirectUri,
+    origin: baseOrigin,
+    createdAt: Date.now(),
+  });
+
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
@@ -97,17 +147,45 @@ export function startGoogleAuth(req, res) {
  * GET /api/auth/google/callback
  * Exchanges the OAuth authorization code for Google user info, provisions or updates
  * the user in MongoDB (never allowing self-selected admin role), sets the HTTP-only
- * JWT cookie, and sends a postMessage to close the popup cleanly.
+ * JWT cookie, and sends a postMessage back to the opener window.
  */
 export async function handleGoogleCallback(req, res) {
+  const stateParam = typeof req.query.state === 'string' ? req.query.state : '';
+  const stateRecord = pendingOAuthStates.get(stateParam);
+  if (stateParam) {
+    pendingOAuthStates.delete(stateParam);
+  }
+
+  const openerOrigin = stateRecord?.origin || getAppBaseUrl(req);
+  const redirectUri = stateRecord?.redirectUri || `${openerOrigin}/api/auth/google/callback`;
+
+  const renderPopupError = (message) => {
+    const safeMsg = String(message || 'Google Sign-In failed.');
+    return res.status(400).send(`<!doctype html>
+<html>
+  <body style="font-family: system-ui, sans-serif; padding: 24px; text-align: center;">
+    <h3>Sign-In Error</h3>
+    <p>${safeMsg.replace(/[<>&"]/g, '')}</p>
+    <script>
+      if (window.opener) {
+        window.opener.postMessage({ type: 'OAUTH_AUTH_ERROR', error: ${JSON.stringify(safeMsg)} }, '*');
+        setTimeout(function() { window.close(); }, 1800);
+      }
+    </script>
+  </body>
+</html>`);
+  };
+
   try {
+    if (req.query.error) {
+      return renderPopupError(`Google returned error: ${req.query.error}`);
+    }
+
     const code = typeof req.query.code === 'string' ? req.query.code : '';
-    const clientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
-    const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || '').trim();
-    const redirectUri = `${getAppBaseUrl(req)}/api/auth/google/callback`;
+    const { clientId, clientSecret } = getGoogleCredentials();
 
     if (!code || !clientId || !clientSecret) {
-      return res.status(400).send('Invalid OAuth callback request.');
+      return renderPopupError('Missing authorization code or Google OAuth credentials.');
     }
 
     const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
@@ -124,7 +202,8 @@ export async function handleGoogleCallback(req, res) {
 
     const tokenData = await tokenRes.json();
     if (!tokenRes.ok || !tokenData.access_token) {
-      return res.status(401).send('Unable to verify Google authorization code.');
+      const detail = tokenData.error_description || tokenData.error || 'Token exchange failed.';
+      return renderPopupError(`Google OAuth verification failed (${detail}).`);
     }
 
     const profileRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
@@ -133,7 +212,7 @@ export async function handleGoogleCallback(req, res) {
     const profile = await profileRes.json();
 
     if (!profileRes.ok || !profile.email) {
-      return res.status(401).send('Unable to read Google profile email.');
+      return renderPopupError('Unable to read Google account email.');
     }
 
     const normalizedEmail = String(profile.email).toLowerCase().trim();
@@ -166,14 +245,19 @@ export async function handleGoogleCallback(req, res) {
     const jwtToken = signAuthToken(user);
     res.cookie(AUTH_COOKIE_NAME, jwtToken, getAuthCookieOptions(req));
 
-    // Close popup and inform the opener iframe window
+    const targetOrigin = isAllowedOrigin(openerOrigin) ? openerOrigin : '*';
+
+    // Close popup and inform the opener iframe window (passing token for iframe memory auth fallback)
     return res.send(`<!doctype html>
 <html>
   <body style="font-family: system-ui, sans-serif; padding: 24px; text-align: center;">
     <p>Signed in to SNKS. Closing window...</p>
     <script>
       if (window.opener) {
-        window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS' }, '*');
+        window.opener.postMessage(
+          { type: 'OAUTH_AUTH_SUCCESS', token: ${JSON.stringify(jwtToken)} },
+          ${JSON.stringify(targetOrigin)}
+        );
         window.close();
       } else {
         window.location.href = '/';
@@ -183,7 +267,7 @@ export async function handleGoogleCallback(req, res) {
 </html>`);
   } catch (err) {
     console.error('[SNKS Auth] Google callback error:', err.message);
-    return res.status(500).send('Authentication failed. Please close this window and try again.');
+    return renderPopupError('Authentication failed. Please close this window and try again.');
   }
 }
 
@@ -220,7 +304,7 @@ export async function registerCustomer(req, res) {
     const token = signAuthToken(user);
     res.cookie(AUTH_COOKIE_NAME, token, getAuthCookieOptions(req));
 
-    return res.status(201).json({ user: sanitizeUser(user) });
+    return res.status(201).json({ user: sanitizeUser(user), token });
   } catch (err) {
     return res.status(500).json({ message: 'Registration failed.', error: err.message });
   }
@@ -247,7 +331,7 @@ export async function loginWithPassword(req, res) {
     const token = signAuthToken(user);
     res.cookie(AUTH_COOKIE_NAME, token, getAuthCookieOptions(req));
 
-    return res.json({ user: sanitizeUser(user) });
+    return res.json({ user: sanitizeUser(user), token });
   } catch (err) {
     return res.status(500).json({ message: 'Sign-in failed.', error: err.message });
   }
@@ -274,10 +358,7 @@ export async function getAdminBootstrapStatus(req, res) {
 
 /**
  * POST /api/auth/admin-claim
- * Secure first-run admin claim / passcode sign-in:
- * - If ADMIN_PASSCODE is set in env, verifies the passcode with timingSafeEqual.
- * - Otherwise, if no admin exists yet in MongoDB, creates the initial admin account
- *   and atomically locks further claiming.
+ * Secure first-run admin claim / passcode sign-in.
  */
 export async function claimOrLoginAdmin(req, res) {
   try {
@@ -312,10 +393,9 @@ export async function claimOrLoginAdmin(req, res) {
       }
       const token = signAuthToken(admin);
       res.cookie(AUTH_COOKIE_NAME, token, getAuthCookieOptions(req));
-      return res.json({ user: sanitizeUser(admin) });
+      return res.json({ user: sanitizeUser(admin), token });
     }
 
-    // No env passcode: only allow atomic first-run claim if zero admins exist
     const existingAdminCount = await User.countDocuments({ role: 'admin' });
     if (existingAdminCount > 0) {
       return res.status(403).json({
@@ -336,7 +416,7 @@ export async function claimOrLoginAdmin(req, res) {
       await existingEmail.save();
       const token = signAuthToken(existingEmail);
       res.cookie(AUTH_COOKIE_NAME, token, getAuthCookieOptions(req));
-      return res.json({ user: sanitizeUser(existingEmail) });
+      return res.json({ user: sanitizeUser(existingEmail), token });
     }
 
     const admin = await User.create({
@@ -348,7 +428,7 @@ export async function claimOrLoginAdmin(req, res) {
 
     const token = signAuthToken(admin);
     res.cookie(AUTH_COOKIE_NAME, token, getAuthCookieOptions(req));
-    return res.status(201).json({ user: sanitizeUser(admin) });
+    return res.status(201).json({ user: sanitizeUser(admin), token });
   } catch (err) {
     return res.status(500).json({ message: 'Admin setup failed.', error: err.message });
   }
@@ -359,11 +439,10 @@ export async function claimOrLoginAdmin(req, res) {
  * Returns the authenticated user and Google OAuth readiness info.
  */
 export async function getCurrentUser(req, res) {
-  const googleConfigured = Boolean(
-    (process.env.GOOGLE_CLIENT_ID || '').trim() &&
-      (process.env.GOOGLE_CLIENT_SECRET || '').trim()
-  );
-  const callbackUrl = `${getAppBaseUrl(req)}/api/auth/google/callback`;
+  const { clientId, clientSecret } = getGoogleCredentials();
+  const googleConfigured = Boolean(clientId && clientSecret);
+  const requestedOrigin = typeof req.query.origin === 'string' ? req.query.origin : '';
+  const callbackUrl = `${getAppBaseUrl(req, requestedOrigin)}/api/auth/google/callback`;
 
   return res.json({
     user: req.user ? sanitizeUser(req.user) : null,

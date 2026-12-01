@@ -13,9 +13,23 @@ const api = axios.create({
   },
 });
 
+export function setAuthToken(token) {
+  if (token) {
+    api.defaults.headers.common.Authorization = `Bearer ${token}`;
+  } else {
+    delete api.defaults.headers.common.Authorization;
+  }
+}
+
 export const authApi = {
-  getMe: () => api.get('/auth/me').then((r) => r.data),
-  getGoogleUrl: () => api.get('/auth/google?format=json').then((r) => r.data),
+  getMe: () =>
+    api
+      .get('/auth/me', { params: { origin: window.location.origin } })
+      .then((r) => r.data),
+  getGoogleUrl: () =>
+    api
+      .get('/auth/google', { params: { format: 'json', origin: window.location.origin } })
+      .then((r) => r.data),
   register: (payload) => api.post('/auth/register', payload).then((r) => r.data),
   login: (payload) => api.post('/auth/login', payload).then((r) => r.data),
   getAdminBootstrapStatus: () => api.get('/auth/admin-bootstrap-status').then((r) => r.data),

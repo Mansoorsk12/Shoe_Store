@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { authApi } from '../services/api';
+import { authApi, setAuthToken } from '../services/api';
 
 const AuthContext = createContext(null);
 
@@ -9,10 +9,18 @@ const AuthContext = createContext(null);
  */
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
+  const [authToken, setTokenState] = useState('');
   const [loading, setLoading] = useState(true);
   const [googleConfigured, setGoogleConfigured] = useState(false);
   const [callbackUrl, setCallbackUrl] = useState('');
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [oauthError, setOauthError] = useState('');
+
+  const applyToken = useCallback((token) => {
+    const clean = token || '';
+    setTokenState(clean);
+    setAuthToken(clean);
+  }, []);
 
   const refreshUser = useCallback(async () => {
     try {
@@ -39,17 +47,27 @@ export function AuthProvider({ children }) {
         return;
       }
       if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
+        if (event.data.token) {
+          applyToken(event.data.token);
+        }
+        setOauthError('');
         refreshUser();
         setAuthModalOpen(false);
+      } else if (event.data?.type === 'OAUTH_AUTH_ERROR') {
+        setOauthError(event.data.error || 'Google Sign-In failed.');
       }
     };
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [refreshUser]);
+  }, [applyToken, refreshUser]);
 
   const startGooglePopup = useCallback(async () => {
+    setOauthError('');
     const data = await authApi.getGoogleUrl();
+    setGoogleConfigured(Boolean(data.configured));
+    if (data.callbackUrl) setCallbackUrl(data.callbackUrl);
+
     if (!data.configured || !data.url) {
       return { configured: false, callbackUrl: data.callbackUrl };
     }
@@ -60,42 +78,58 @@ export function AuthProvider({ children }) {
     return { configured: true };
   }, []);
 
-  const login = useCallback(async (credentials) => {
-    const data = await authApi.login(credentials);
-    setUser(data.user);
-    setAuthModalOpen(false);
-    return data.user;
-  }, []);
+  const login = useCallback(
+    async (credentials) => {
+      const data = await authApi.login(credentials);
+      if (data.token) applyToken(data.token);
+      setUser(data.user);
+      setAuthModalOpen(false);
+      return data.user;
+    },
+    [applyToken]
+  );
 
-  const register = useCallback(async (payload) => {
-    const data = await authApi.register(payload);
-    setUser(data.user);
-    setAuthModalOpen(false);
-    return data.user;
-  }, []);
+  const register = useCallback(
+    async (payload) => {
+      const data = await authApi.register(payload);
+      if (data.token) applyToken(data.token);
+      setUser(data.user);
+      setAuthModalOpen(false);
+      return data.user;
+    },
+    [applyToken]
+  );
 
-  const claimAdmin = useCallback(async (payload) => {
-    const data = await authApi.claimOrLoginAdmin(payload);
-    setUser(data.user);
-    setAuthModalOpen(false);
-    return data.user;
-  }, []);
+  const claimAdmin = useCallback(
+    async (payload) => {
+      const data = await authApi.claimOrLoginAdmin(payload);
+      if (data.token) applyToken(data.token);
+      setUser(data.user);
+      setAuthModalOpen(false);
+      return data.user;
+    },
+    [applyToken]
+  );
 
   const logout = useCallback(async () => {
     await authApi.logout();
+    applyToken('');
     setUser(null);
-  }, []);
+  }, [applyToken]);
 
   return (
     <AuthContext.Provider
       value={{
         user,
         setUser,
+        authToken,
         loading,
         googleConfigured,
         callbackUrl,
         authModalOpen,
         setAuthModalOpen,
+        oauthError,
+        setOauthError,
         refreshUser,
         startGooglePopup,
         login,

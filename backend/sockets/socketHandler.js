@@ -36,7 +36,7 @@ export function initSocketServer(httpServer) {
     try {
       const rawCookie = socket.handshake.headers?.cookie || '';
       const parsed = parseCookieHeader(rawCookie);
-      const token = parsed[AUTH_COOKIE_NAME];
+      const token = parsed[AUTH_COOKIE_NAME] || socket.handshake.auth?.token;
 
       if (token) {
         const decoded = verifyAuthToken(token);

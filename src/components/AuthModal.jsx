@@ -15,6 +15,9 @@ export default function AuthModal() {
     setAuthModalOpen,
     googleConfigured,
     callbackUrl,
+    oauthError,
+    setOauthError,
+    refreshUser,
     startGooglePopup,
     login,
     register,
@@ -39,11 +42,19 @@ export default function AuthModal() {
     if (!authModalOpen) return;
     setError('');
     setInfo('');
+    setOauthError('');
+    refreshUser();
     authApi
       .getAdminBootstrapStatus()
       .then(setAdminStatus)
       .catch(() => {});
-  }, [authModalOpen]);
+  }, [authModalOpen, refreshUser, setOauthError]);
+
+  useEffect(() => {
+    if (oauthError) {
+      setError(oauthError);
+    }
+  }, [oauthError]);
 
   if (!authModalOpen) return null;
 
@@ -55,7 +66,7 @@ export default function AuthModal() {
       const res = await startGooglePopup();
       if (!res.configured) {
         setInfo(
-          `Google OAuth keys are not configured yet. Set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET and add callback URL: ${res.callbackUrl || callbackUrl}`
+          `Google OAuth keys are not configured in this environment yet. Set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET and add callback URL: ${res.callbackUrl || callbackUrl}`
         );
       }
     } catch (err) {
