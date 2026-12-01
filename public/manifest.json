@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "SNKS — Sneaker Storefront",
+  "short_name": "SNKS",
+  "description": "Curated sneaker storefront with real-time stock alerts and live order tracking.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#09090b",
+  "background_color": "#ffffff",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
