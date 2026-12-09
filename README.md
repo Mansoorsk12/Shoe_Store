@@ -75,3 +75,6 @@ React Storefront / Account / Admin (Vite + React Router + Axios + Socket.IO Clie
 - **Server-Side RBAC**: Customers always receive `role: 'customer'` during registration or OAuth sign-in. Self-selected admin roles are never accepted from client requests.
 - **Strict Ownership**: Customers can edit only their own `name`, `phone`, and `address` (`PUT /api/customers/me`), and can view/receive Socket.IO updates only for their own orders.
 - **Atomic Checkout**: Orders decrement product stock conditionally (`stock >= quantity`) in MongoDB to prevent overselling and block purchases when inventory hits zero.
+
+* Author*
+Mansoor Sadhik
