@@ -98,7 +98,7 @@ export async function createOrder(req, res) {
       },
       totalAmount,
       paymentMethod,
-      paymentStatus: 'Pending',
+      paymentStatus: paymentMethod === 'Card' ? 'Paid' : 'Pending',
       orderStatus: 'Order Placed',
       statusHistory: [
         {

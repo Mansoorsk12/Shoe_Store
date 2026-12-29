@@ -36,7 +36,10 @@ export async function protect(req, res, next) {
  */
 export async function optionalAuth(req, res, next) {
   try {
-    const token = req.cookies?.[AUTH_COOKIE_NAME];
+    let token = req.cookies?.[AUTH_COOKIE_NAME];
+    if (!token && req.headers.authorization?.startsWith('Bearer ')) {
+      token = req.headers.authorization.split(' ')[1];
+    }
     if (token) {
       const decoded = verifyAuthToken(token);
       const user = await User.findById(decoded.sub).select('-passwordHash');
