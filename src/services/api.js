@@ -6,7 +6,7 @@ import axios from 'axios';
  * and includes X-Requested-With for CSRF protection on mutations.
  */
 const api = axios.create({
-  baseURL: '/api',
+  baseURL: `${import.meta.env.VITE_API_URL || ''}/api`,
   withCredentials: true,
   headers: {
     'X-Requested-With': 'XMLHttpRequest',
