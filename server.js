@@ -34,17 +34,17 @@ async function startServer() {
   app.use(
     cors({
       origin: (origin, callback) => {
-        if (!origin) return callback(null, true);
-        if (
-          origin.includes('localhost') ||
-          origin.endsWith('.run.app') ||
-          (process.env.APP_URL && origin === process.env.APP_URL)
-        ) {
-          return callback(null, true);
-        }
-        return callback(null, false);
-      },
-      credentials: true,
+      const allowedOrigins = [
+        'http://localhost:5173',
+        process.env.APP_URL
+      ].filter(Boolean);
+
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+
+      return callback(new Error('Not allowed by CORS'));
+    },
     })
   );
 

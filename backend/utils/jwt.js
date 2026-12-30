@@ -8,7 +8,11 @@ export const AUTH_COOKIE_NAME = 'snks_token';
 
 function getJwtSecret() {
   const configured = (process.env.JWT_SECRET || '').trim();
-  return configured || EPHEMERAL_JWT_SECRET;
+  if (!configured && process.env.NODE_ENV === 'production') {
+  throw new Error('JWT_SECRET is required in production.');
+}
+
+return configured || EPHEMERAL_JWT_SECRET;
 }
 
 /**

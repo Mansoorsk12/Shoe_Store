@@ -74,29 +74,22 @@ export function authorizeRoles(...allowedRoles) {
  * Ensures the request originates from the app's own host or carries our custom XHR header.
  */
 export function verifyCsrfOrigin(req, res, next) {
-  const method = req.method.toUpperCase();
-  if (['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) {
     return next();
   }
 
   const origin = req.headers.origin;
-  const host = req.headers['x-forwarded-host'] || req.headers.host;
-  const hasCustomHeader = req.headers['x-requested-with'] === 'XMLHttpRequest';
 
-  if (origin && host) {
-    try {
-      const originHost = new URL(origin).host;
-      if (originHost === host) {
-        return next();
-      }
-    } catch {
-      return res.status(403).json({ message: 'Invalid request origin.' });
-    }
+  const allowedOrigins = [
+    process.env.APP_URL,
+    'http://localhost:5173'
+  ].filter(Boolean);
+
+  if (!origin || !allowedOrigins.includes(origin)) {
+    return res.status(403).json({
+      message: 'Cross-site request validation failed.'
+    });
   }
 
-  if (hasCustomHeader) {
-    return next();
-  }
-
-  return res.status(403).json({ message: 'Cross-site request validation failed.' });
+  return next();
 }
