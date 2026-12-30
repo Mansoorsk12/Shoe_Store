@@ -83,13 +83,11 @@ async function startServer() {
       appType: 'spa',
     });
     app.use(vite.middlewares);
-  } else {
-    const distPath = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
-  }
+  }else {
+  app.get('/', (_req, res) => {
+    res.json({ status: 'ok', message: 'SNKS API is running' });
+  });
+}
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`[SNKS] Server running on http://localhost:${PORT}`);
